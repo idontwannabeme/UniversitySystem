@@ -1,0 +1,569 @@
+﻿@model List<StudentGrade>
+@{
+    ViewData["Title"] = "Оценки";
+}
+
+<div class="grades-header">
+    <h2>📊 Оценки</h2>
+    <p id="gradesSubtitle">Успеваемость студента</p>
+</div>
+
+<div class="grades-summary">
+    <div class="summary-card">
+        <h3>Средний балл</h3>
+        <div class="average-grade" id="averageGrade">0.0</div>
+    </div>
+    <div class="summary-card">
+        <h3>Всего оценок</h3>
+        <div class="total-grades" id="totalGrades">0</div>
+    </div>
+    <div class="summary-card">
+        <h3>Отличных оценок</h3>
+        <div class="excellent-grades" id="excellentGrades">0</div>
+    </div>
+</div>
+
+<div class="grades-filter" id="gradesFilter">
+    <div class="filter-group">
+        <label for="studentFilter" id="studentFilterLabel">Фильтр по студенту:</label>
+        <select id="studentFilter">
+            <option value="">Все студенты</option>
+        </select>
+    </div>
+    <div class="filter-group">
+        <label for="subjectFilter">Фильтр по предмету:</label>
+        <select id="subjectFilter">
+            <option value="">Все предметы</option>
+        </select>
+    </div>
+    <button class="btn" id="clearFilters">🧹 Очистить фильтры</button>
+</div>
+
+<div class="grades-container" id="gradesContainer">
+    <!-- Оценки будут загружаться через JavaScript -->
+    <div class="empty-state">
+        <div class="empty-icon">📊</div>
+        <h3>Оценки не найдены</h3>
+        <p>Оценки еще не добавлены или не соответствуют фильтрам</p>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            loadGrades();
+            setupFilters();
+        });
+
+        function loadGrades() {
+            const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+            const gradesContainer = document.getElementById('gradesContainer');
+            const gradesSubtitle = document.getElementById('gradesSubtitle');
+            
+            // Обновляем заголовок в зависимости от роли
+            if (currentUser.role === 'Student') {
+                gradesSubtitle.textContent = 'Ваши оценки и успеваемость';
+                // Скрываем фильтр по студентам для студентов
+                document.getElementById('studentFilterLabel').style.display = 'none';
+                document.getElementById('studentFilter').style.display = 'none';
+            } else if (currentUser.role === 'Teacher') {
+                gradesSubtitle.textContent = 'Оценки ваших студентов';
+            } else {
+                gradesSubtitle.textContent = 'Успеваемость студентов';
+            }
+            
+            try {
+                // Получаем все оценки из localStorage
+                const allGrades = JSON.parse(localStorage.getItem('teacherGrades') || '[]');
+                
+                // Фильтруем оценки в зависимости от роли пользователя
+                let filteredGrades = [];
+                
+                if (currentUser.role === 'Student') {
+                    // Студент видит только свои оценки
+                    filteredGrades = allGrades.filter(grade => {
+                        return grade.studentId === currentUser.studentId;
+                    });
+                    console.log('Студент видит свои оценки. StudentId:', currentUser.studentId, 'Найдено:', filteredGrades.length);
+                } else if (currentUser.role === 'Teacher') {
+                    // Преподаватель видит оценки, которые он поставил
+                    filteredGrades = allGrades.filter(grade => grade.teacherEmail === currentUser.email);
+                } else if (currentUser.role === 'Admin') {
+                    // Админ видит все оценки
+                    filteredGrades = allGrades;
+                }
+
+                console.log('Загружено оценок:', filteredGrades.length, 'для пользователя:', currentUser.role);
+
+                if (!filteredGrades || filteredGrades.length === 0) {
+                    let emptyMessage = 'Оценки еще не добавлены';
+                    if (currentUser.role === 'Student') {
+                        emptyMessage = 'У вас пока нет оценок';
+                    } else if (currentUser.role === 'Teacher') {
+                        emptyMessage = 'Вы еще не поставили ни одной оценки';
+                    }
+                    
+                    gradesContainer.innerHTML = `
+                        <div class="empty-state">
+                            <div class="empty-icon">📊</div>
+                            <h3>Оценки не найдены</h3>
+                            <p>${emptyMessage}</p>
+                        </div>
+                    `;
+                    updateStatistics(filteredGrades);
+                    return;
+                }
+
+                // Сортируем оценки по дате (новые сверху)
+                filteredGrades.sort((a, b) => new Date(b.addedAt) - new Date(a.addedAt));
+
+                // Отображаем оценки
+                displayGrades(filteredGrades, currentUser);
+                updateStatistics(filteredGrades);
+                
+                // Обновляем фильтры (только для преподавателей и админов)
+                if (currentUser.role !== 'Student') {
+                    updateFilters(filteredGrades);
+                }
+
+            } catch (error) {
+                console.error('Ошибка загрузки оценок:', error);
+                gradesContainer.innerHTML = `
+                    <div class="empty-state">
+                        <div class="empty-icon">❌</div>
+                        <h3>Ошибка загрузки</h3>
+                        <p>Произошла ошибка при загрузке оценок</p>
+                    </div>
+                `;
+            }
+        }
+
+        function displayGrades(grades, currentUser) {
+            const gradesContainer = document.getElementById('gradesContainer');
+            let html = '';
+
+            if (!grades || grades.length === 0) {
+                gradesContainer.innerHTML = `
+                    <div class="empty-state">
+                        <div class="empty-icon">📊</div>
+                        <h3>Оценки не найдены</h3>
+                        <p>Нет оценок для отображения</p>
+                    </div>
+                `;
+                return;
+            }
+
+            grades.forEach(grade => {
+                const gradeClass = getGradeClass(grade.grade);
+                const addedDate = new Date(grade.addedAt).toLocaleDateString('ru-RU');
+                
+                html += `
+                    <div class="grade-card">
+                        <div class="grade-value ${gradeClass}">
+                            ${grade.grade}
+                        </div>
+                        <div class="grade-content">
+                            <h3 class="grade-subject">${grade.subject || 'Неизвестный предмет'}</h3>
+                            <div class="grade-info">
+                                <span class="grade-type">${grade.type || 'Неизвестный тип'}</span>
+                                <span class="grade-teacher">👨‍🏫 ${grade.teacher || 'Неизвестный преподаватель'}</span>
+                                ${currentUser.role !== 'Student' ? `<span class="grade-student">👨‍🎓 Студент: ${grade.studentId || 'Неизвестный'}</span>` : ''}
+                            </div>
+                            <div class="grade-meta">
+                                <span class="grade-date">📅 ${grade.date || 'Нет даты'}</span>
+                                <span class="grade-added">⏰ Добавлено: ${addedDate}</span>
+                            </div>
+                        </div>
+                        ${canManageGrade(grade) ? `
+                        <div class="grade-actions">
+                            <button class="action-btn delete-btn" onclick="deleteGrade(${grade.id})" title="Удалить оценку">
+                                🗑️
+                            </button>
+                        </div>
+                        ` : ''}
+                    </div>
+                `;
+            });
+
+            gradesContainer.innerHTML = html;
+        }
+
+        function canManageGrade(grade) {
+            const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+            
+            // Админ может удалять любые оценки
+            if (currentUser.role === 'Admin') return true;
+            
+            // Преподаватель может удалять только свои оценки
+            if (currentUser.role === 'Teacher' && grade.teacherEmail === currentUser.email) return true;
+            
+            // Студенты не могут удалять оценки
+            return false;
+        }
+
+        function updateStatistics(grades) {
+            if (!grades || grades.length === 0) {
+                document.getElementById('totalGrades').textContent = '0';
+                document.getElementById('excellentGrades').textContent = '0';
+                document.getElementById('averageGrade').textContent = '0.0';
+                return;
+            }
+
+            const totalGrades = grades.length;
+            const excellentGrades = grades.filter(g => g.grade === 5).length;
+            
+            // Рассчитываем средний балл
+            const averageGrade = totalGrades > 0 
+                ? (grades.reduce((sum, grade) => sum + grade.grade, 0) / totalGrades).toFixed(1)
+                : '0.0';
+
+            document.getElementById('totalGrades').textContent = totalGrades;
+            document.getElementById('excellentGrades').textContent = excellentGrades;
+            document.getElementById('averageGrade').textContent = averageGrade;
+        }
+
+        function updateFilters(grades) {
+            const studentFilter = document.getElementById('studentFilter');
+            const subjectFilter = document.getElementById('subjectFilter');
+            
+            // Очищаем фильтры
+            studentFilter.innerHTML = '<option value="">Все студенты</option>';
+            subjectFilter.innerHTML = '<option value="">Все предметы</option>';
+            
+            // Получаем уникальных студентов и предметов
+            const students = [...new Set(grades.map(g => g.studentId).filter(Boolean))];
+            const subjects = [...new Set(grades.map(g => g.subject).filter(Boolean))];
+            
+            // Заполняем фильтр студентов
+            students.forEach(studentId => {
+                const option = document.createElement('option');
+                option.value = studentId;
+                option.textContent = studentId;
+                studentFilter.appendChild(option);
+            });
+            
+            // Заполняем фильтр предметов
+            subjects.forEach(subject => {
+                const option = document.createElement('option');
+                option.value = subject;
+                option.textContent = subject;
+                subjectFilter.appendChild(option);
+            });
+        }
+
+        function setupFilters() {
+            const studentFilter = document.getElementById('studentFilter');
+            const subjectFilter = document.getElementById('subjectFilter');
+            const clearFiltersBtn = document.getElementById('clearFilters');
+            
+            studentFilter.addEventListener('change', applyFilters);
+            subjectFilter.addEventListener('change', applyFilters);
+            clearFiltersBtn.addEventListener('click', clearFilters);
+        }
+
+        function applyFilters() {
+            const studentFilter = document.getElementById('studentFilter').value;
+            const subjectFilter = document.getElementById('subjectFilter').value;
+            const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+            
+            const allGrades = JSON.parse(localStorage.getItem('teacherGrades') || '[]');
+            
+            let filteredGrades = allGrades;
+            
+            // Фильтруем по роли пользователя
+            if (currentUser.role === 'Student') {
+                filteredGrades = filteredGrades.filter(grade => grade.studentId === currentUser.studentId);
+            } else if (currentUser.role === 'Teacher') {
+                filteredGrades = filteredGrades.filter(grade => grade.teacherEmail === currentUser.email);
+            }
+            
+            // Применяем дополнительные фильтры (только для преподавателей и админов)
+            if (currentUser.role !== 'Student') {
+                if (studentFilter) {
+                    filteredGrades = filteredGrades.filter(grade => grade.studentId === studentFilter);
+                }
+            }
+            
+            if (subjectFilter) {
+                filteredGrades = filteredGrades.filter(grade => grade.subject === subjectFilter);
+            }
+            
+            displayGrades(filteredGrades, currentUser);
+            updateStatistics(filteredGrades);
+        }
+
+        function clearFilters() {
+            document.getElementById('studentFilter').value = '';
+            document.getElementById('subjectFilter').value = '';
+            loadGrades();
+        }
+
+        function deleteGrade(gradeId) {
+            if (!confirm('Вы уверены, что хотите удалить эту оценку?')) return;
+            
+            try {
+                const grades = JSON.parse(localStorage.getItem('teacherGrades') || '[]');
+                const updatedGrades = grades.filter(grade => grade.id !== gradeId);
+                localStorage.setItem('teacherGrades', JSON.stringify(updatedGrades));
+                
+                // Перезагружаем оценки
+                loadGrades();
+                alert('✅ Оценка успешно удалена!');
+            } catch (error) {
+                console.error('Ошибка удаления оценки:', error);
+                alert('❌ Ошибка при удалении оценки');
+            }
+        }
+
+        function getGradeClass(grade) {
+            return grade === 5 ? 'grade-excellent' :
+                   grade === 4 ? 'grade-good' :
+                   grade === 3 ? 'grade-satisfactory' :
+                   grade === 2 ? 'grade-poor' :
+                   'grade-unknown';
+        }
+
+        // Функция для обновления оценок извне
+        window.refreshGrades = function() {
+            loadGrades();
+        }
+    </script>
+
+    <style>
+        .grades-header {
+            margin-bottom: 30px;
+        }
+
+        .grades-header h2 {
+            color: #2a4b8c;
+            margin-bottom: 10px;
+        }
+
+        .grades-header p {
+            color: #666;
+            font-size: 1.1rem;
+        }
+
+        .grades-summary {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .summary-card {
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            text-align: center;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .summary-card h3 {
+            color: #666;
+            font-size: 1rem;
+            margin-bottom: 10px;
+        }
+
+        .average-grade {
+            font-size: 2rem;
+            font-weight: bold;
+            color: #2a4b8c;
+        }
+
+        .total-grades, .excellent-grades {
+            font-size: 2rem;
+            font-weight: bold;
+            color: #4caf50;
+        }
+
+        .grades-filter {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 20px;
+            padding: 20px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            flex-wrap: wrap;
+            align-items: end;
+        }
+
+        .filter-group {
+            display: flex;
+            flex-direction: column;
+            min-width: 200px;
+        }
+
+        .filter-group label {
+            margin-bottom: 5px;
+            font-weight: 500;
+            color: #495057;
+            font-size: 14px;
+        }
+
+        .filter-group select {
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+
+        .grades-container {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .grade-card {
+            display: flex;
+            align-items: center;
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            transition: transform 0.2s, box-shadow 0.2s;
+            position: relative;
+        }
+
+        .grade-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(0,0,0,0.15);
+        }
+
+        .grade-value {
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: white;
+            margin-right: 20px;
+            flex-shrink: 0;
+        }
+
+        .grade-excellent {
+            background: #4caf50;
+        }
+
+        .grade-good {
+            background: #2196f3;
+        }
+
+        .grade-satisfactory {
+            background: #ff9800;
+        }
+
+        .grade-poor {
+            background: #f44336;
+        }
+
+        .grade-unknown {
+            background: #9e9e9e;
+        }
+
+        .grade-content {
+            flex: 1;
+        }
+
+        .grade-subject {
+            color: #2a4b8c;
+            margin-bottom: 8px;
+            font-size: 1.2rem;
+        }
+
+        .grade-info {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 8px;
+            flex-wrap: wrap;
+        }
+
+        .grade-type {
+            background: #e3f2fd;
+            color: #1976d2;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 0.9rem;
+            font-weight: 500;
+        }
+
+        .grade-teacher, .grade-student {
+            color: #666;
+            font-size: 0.9rem;
+        }
+
+        .grade-meta {
+            display: flex;
+            gap: 15px;
+            color: #888;
+            font-size: 0.9rem;
+        }
+
+        .grade-actions {
+            margin-left: 15px;
+        }
+
+        .action-btn {
+            background: none;
+            border: none;
+            cursor: pointer;
+            padding: 5px;
+            border-radius: 4px;
+            transition: background-color 0.3s;
+        }
+
+        .delete-btn:hover {
+            background-color: #ffebee;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #666;
+        }
+
+        .empty-icon {
+            font-size: 64px;
+            margin-bottom: 20px;
+        }
+
+        @@media (max-width: 768px) {
+            .grades-summary {
+                grid-template-columns: 1fr;
+            }
+
+            .grade-card {
+                flex-direction: column;
+                text-align: center;
+            }
+
+            .grade-value {
+                margin-right: 0;
+                margin-bottom: 15px;
+            }
+
+            .grade-info {
+                flex-direction: column;
+                gap: 5px;
+            }
+
+            .grade-meta {
+                flex-direction: column;
+                gap: 5px;
+            }
+
+            .grades-filter {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            .filter-group {
+                min-width: auto;
+            }
+        }
+    </style>
+}
